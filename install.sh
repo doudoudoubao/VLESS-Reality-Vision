@@ -18,7 +18,7 @@ set -Eeuo pipefail
 
 #=============================== 常量 ==================================#
 
-readonly SCRIPT_VERSION='1.3.0'
+readonly SCRIPT_VERSION='1.3.1'
 readonly SCRIPT_NAME='VLESS + Reality + Vision 一键脚本'
 readonly REPO_RAW='https://raw.githubusercontent.com/doudoudoubao/VLESS-Reality-Vision/main/install.sh'
 readonly XRAY_INSTALLER='https://raw.githubusercontent.com/XTLS/Xray-install/main/install-release.sh'
@@ -1048,7 +1048,7 @@ show_all_nodes() {
 
 install_xray_core() {
   local tmp rc=0
-  tmp=$(mktemp -d)
+  tmp=$(mktemp -d) || die "无法创建安装临时目录。"
   info '下载 Xray-core 官方安装脚本…'
   if ! curl -fsSL --retry 3 --retry-delay 2 --max-time 120 -o "${tmp}/install-release.sh" "$XRAY_INSTALLER"; then
     rm -rf "$tmp"
@@ -1072,11 +1072,7 @@ install_self() {
   if [[ -n $src && -f $src && -r $src ]] && install -m 755 "$src" "$CMD_PATH" 2>/dev/null; then
     return 0
   fi
-  if curl -fsSL --max-time 30 -o "$CMD_PATH" "$REPO_RAW" 2>/dev/null; then
-    chmod 755 "$CMD_PATH"
-    return 0
-  fi
-  warn "管理命令安装失败，可稍后手动下载：curl -fsSL -o ${CMD_PATH} ${REPO_RAW} && chmod +x ${CMD_PATH}"
+  cmd_selfupdate || warn '管理命令安装失败，请检查网络与安装目录权限。'
   return 0
 }
 
@@ -1468,51 +1464,74 @@ cmd_rules() {
   ok '路由规则已更新。'
 }
 
-xray_version() { "$XRAY_BIN" version 2>/dev/null | head -n1 | awk '{print $2}'; }
+xray_version() {
+  local out
+  out=$("$XRAY_BIN" version 2>/dev/null) || return 1
+  awk 'NR==1 && $1=="Xray" {print $2}' <<<"$out"
+}
 
-# 官方脚本在「已是最新」时只打印一行提示并 exit 0，不会改动任何文件，
-# 因此本命令可以安全地反复执行（定时任务正是依赖这一点）。
-cmd_update() {
-  detect_os
-  local backup='' old_ver='' new_ver=''
-
-  if [[ -x $XRAY_BIN ]]; then
-    old_ver=$(xray_version)
-    install -d -m 700 "$DATA_DIR"
-    backup="${DATA_DIR}/xray.prev"
-    cp -a "$XRAY_BIN" "$backup" 2>/dev/null || backup=''
+rollback_core() { # <备份> <旧版本> <更新前是否运行>
+  local backup=$1 old_ver=$2 was_active=$3
+  [[ -n $backup ]] || return 0
+  if [[ -x $XRAY_BIN ]] && cmp -s "$backup" "$XRAY_BIN"; then
+    # 下载失败时不要打断现有连接。官方安装器也可能在停服后、替换前失败。
+    [[ $was_active == 1 ]] || return 0
+    systemctl is-active --quiet xray && return 0
+  else
+    warn "正在回滚到 Xray ${old_ver}…"
+    install -m 755 "$backup" "$XRAY_BIN" ||
+      { error "恢复内核失败，备份位于 ${backup}。"; return 1; }
   fi
-
-  install_xray_core
-  new_ver=$(xray_version)
-
-  if [[ -n $old_ver && $old_ver == "$new_ver" ]]; then
-    ok "已是最新版本：${new_ver}"
+  if [[ $was_active == 0 ]]; then
+    warn '已恢复旧内核，更新前服务未运行。'
     return 0
   fi
-
-  if is_installed && load_meta; then
-    if apply_config; then
-      ok "Xray 已从 ${old_ver:-未知} 更新到 ${new_ver}，配置已重新载入。"
-    else
-      # 新版本起不来时退回上一版二进制，避免无人值守更新把代理搞挂
-      if [[ -n $backup && -s $backup ]]; then
-        warn "新版本（${new_ver:-版本号未知}）启动失败，正在回滚到 ${old_ver}…"
-        install -m 755 "$backup" "$XRAY_BIN"
-        systemctl restart xray >/dev/null 2>&1 || true
-        sleep 1
-        if systemctl is-active --quiet xray; then
-          ok "已回滚到 ${old_ver} 并恢复运行。"
-        else
-          error '回滚后服务仍未运行，请执行 reality log 查看原因。'
-        fi
-      fi
-      return 1
-    fi
+  if systemctl restart xray && sleep 1 && systemctl is-active --quiet xray; then
+    ok "已恢复 Xray ${old_ver} 运行。"
   else
-    ok "Xray 已更新到 ${new_ver}。"
+    error '回滚后服务仍未运行，请执行 reality log 查看原因。'
+    return 1
   fi
 }
+
+# 子 shell 退出时自动释放锁，避免手动更新与定时任务覆盖彼此的备份。
+cmd_update() (
+  detect_os
+  local backup='' old_ver='' new_ver='' was_active=0 managed=0
+  install -d -m 700 "$DATA_DIR" || return 1
+  exec 9>"$DATA_DIR/update.lock" || return 1
+  flock -n 9 || { error '无法取得更新锁，请检查 flock 或稍后重试。'; return 1; }
+
+  if [[ -e $META_FILE ]]; then
+    load_meta || { error '节点配置损坏，已中止更新。'; return 1; }
+    managed=1
+  fi
+  if [[ -x $XRAY_BIN ]] && old_ver=$(xray_version) && [[ -n $old_ver ]]; then
+    backup="${DATA_DIR}/xray.prev"
+    cp -p "$XRAY_BIN" "$backup" || { error '备份内核失败，已中止更新。'; return 1; }
+    systemctl is-active --quiet xray && was_active=1
+  fi
+
+  # 安装器内部会调用 die，必须隔离 exit，让更新流程有机会恢复服务。
+  if ! ( install_xray_core ); then
+    rollback_core "$backup" "$old_ver" "$was_active"
+    return 1
+  fi
+  if ! new_ver=$(xray_version) || [[ -z $new_ver ]]; then
+    error '更新后无法读取 Xray 版本。'
+  elif [[ $old_ver == "$new_ver" ]]; then
+    ok "已是最新版本：${new_ver}"
+    return 0
+  elif ((managed == 0)); then
+    ok "Xray 已更新到 ${new_ver}。"
+    return 0
+  elif apply_config; then
+    ok "Xray 已从 ${old_ver:-未知} 更新到 ${new_ver}，配置已重新载入。"
+    return 0
+  fi
+  rollback_core "$backup" "$old_ver" "$was_active"
+  return 1
+)
 
 cmd_autoupdate() {
   local action=${ARG1:-status}
@@ -1573,31 +1592,33 @@ cmd_autoupdate_status() {
 
 # 更新管理脚本自身。刻意只提供手动方式：让服务器无人值守地自动执行
 # 来自网络的新代码，风险远大于收益。
-cmd_selfupdate() {
+cmd_selfupdate() (
   local tmp new_ver
-  tmp=$(mktemp "${TMPDIR:-/tmp}/reality.XXXXXX.sh") || return 1
+  # 在命令所在目录暂存，保证最后一步是同一文件系统内的原子替换。
+  tmp=$(mktemp "${CMD_PATH}.XXXXXX") || return 1
+  trap 'rm -f "$tmp"' EXIT
   info '下载最新版管理脚本…'
-  if ! curl -fsSL --retry 3 --max-time 60 -o "$tmp" "$REPO_RAW"; then
-    rm -f "$tmp"; die "下载失败：${REPO_RAW}"
+  curl -fsSL --retry 3 --max-time 60 -o "$tmp" "$REPO_RAW" ||
+    die "下载失败：${REPO_RAW}"
+  new_ver=$(sed -n "s/^readonly SCRIPT_VERSION='\([0-9][0-9.]*\)'$/\1/p" "$tmp")
+  if [[ ! $new_ver =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] ||
+     ! head -n1 "$tmp" | grep -q '^#!.*bash' ||
+     ! grep -Fqx "[[ \${REALITY_LIB:-0} == '1' ]] || main \"\$@\"" "$tmp" || ! bash -n "$tmp" 2>/dev/null; then
+    die '下载内容不完整或未通过脚本检查，已放弃更新。'
   fi
-  if ! head -n1 "$tmp" | grep -q '^#!' || ! bash -n "$tmp" 2>/dev/null; then
-    rm -f "$tmp"; die '下载到的脚本未通过语法检查，已放弃更新。'
-  fi
-  new_ver=$(grep -m1 "^readonly SCRIPT_VERSION=" "$tmp" | cut -d"'" -f2)
   # 按内容而非版本号判断：修了 bug 却忘记改版本号时，也不会漏掉更新
-  if [[ -f $CMD_PATH ]] && cmp -s "$tmp" "$CMD_PATH"; then
-    rm -f "$tmp"
+  if [[ -x $CMD_PATH ]] && cmp -s "$tmp" "$CMD_PATH"; then
     ok "已是最新版本：v${SCRIPT_VERSION}"
     return 0
   fi
-  install -m 755 "$tmp" "$CMD_PATH"
-  rm -f "$tmp"
+  chmod 755 "$tmp" && mv -fT "$tmp" "$CMD_PATH" ||
+    die '替换管理命令失败。'
   if [[ $new_ver == "$SCRIPT_VERSION" ]]; then
     ok "管理脚本已更新到最新提交（版本号仍为 v${SCRIPT_VERSION}）"
   else
-    ok "管理脚本已从 v${SCRIPT_VERSION} 更新到 v${new_ver:-未知}"
+    ok "管理脚本已从 v${SCRIPT_VERSION} 更新到 v${new_ver}"
   fi
-}
+)
 
 cmd_restart() { systemctl restart xray && ok 'Xray 已重启。'; }
 cmd_stop()    { systemctl stop xray && ok 'Xray 已停止。'; }

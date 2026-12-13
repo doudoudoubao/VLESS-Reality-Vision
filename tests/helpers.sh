@@ -46,6 +46,7 @@ make_lib() { # make_lib <源脚本> <输出>
   mkdir -p "$WORK/etc/reality" "$WORK/log"
   sed -e "s#^readonly XRAY_CONF_DIR=.*#readonly XRAY_CONF_DIR='$WORK/etc'#" \
       -e "s#^readonly DATA_DIR=.*#readonly DATA_DIR='$WORK/etc/reality'#" \
+      -e "s#^readonly CMD_PATH=.*#readonly CMD_PATH='$WORK/reality'#" \
       -e "s#^readonly XRAY_LOG=.*#readonly XRAY_LOG='$WORK/log/error.log'#" \
       -e "s#^readonly XRAY_BIN=.*#readonly XRAY_BIN='$XRAY_DIR/xray'#" "$1" >"$2"
 }
