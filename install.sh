@@ -18,7 +18,7 @@ set -Eeuo pipefail
 
 #=============================== 常量 ==================================#
 
-readonly SCRIPT_VERSION='1.3.1'
+readonly SCRIPT_VERSION='1.3.2'
 readonly SCRIPT_NAME='VLESS + Reality + Vision 一键脚本'
 readonly REPO_RAW='https://raw.githubusercontent.com/doudoudoubao/VLESS-Reality-Vision/main/install.sh'
 readonly XRAY_INSTALLER='https://raw.githubusercontent.com/XTLS/Xray-install/main/install-release.sh'
@@ -37,9 +37,9 @@ readonly UPDATE_SERVICE='/etc/systemd/system/reality-update.service'
 readonly UPDATE_TIMER='/etc/systemd/system/reality-update.timer'
 
 # 备选偷取目标：逐个实测支持 TLS1.3 + HTTP/2，未套 Cloudflare，
-# 且不属于 Xray-core 官方点名警告的 apple / icloud 系域名。
+# 且不会触发 Xray-core 内核的目标风险警告（apple / icloud / microsoft 系）。
+# 第一个是 --yes 全自动安装的默认值。
 readonly DEST_CANDIDATES=(
-  'www.microsoft.com'
   'www.amazon.com'
   'www.nvidia.com'
   'www.samsung.com'
@@ -420,8 +420,8 @@ check_dest() { # check_dest <host> [port] [SNI]
 # 以下两条为 Xray-core 官方在配置自检时给出的风险提示，提前告知用户
 warn_dest_risk() {
   case ${1,,} in
-    *apple*|*icloud*)
-      warn '官方提示：使用 apple / icloud 系域名作为目标，可能导致服务器 IP 被 GFW 封锁，建议更换。' ;;
+    *apple*|*icloud*|*microsoft*)
+      warn '官方提示：使用 apple / icloud / microsoft 系域名作为目标，可能导致服务器 IP 被 GFW 封锁，建议更换。' ;;
   esac
   return 0
 }
@@ -608,7 +608,7 @@ $(render_clients)
     {
       "tag": "direct",
       "protocol": "freedom",
-      "settings": { "domainStrategy": "${strategy}" }
+      "streamSettings": { "sockopt": { "domainStrategy": "${strategy}" } }
     },
     {
       "tag": "block",

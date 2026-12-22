@@ -30,7 +30,7 @@ reality
 适合批量部署或写进初始化脚本：
 
 ```bash
-# 全部使用默认值：443 端口、www.microsoft.com 作为握手目标
+# 全部使用默认值：443 端口、www.amazon.com 作为握手目标
 reality install --yes
 
 # 指定参数
@@ -136,7 +136,8 @@ reality uninstall       卸载
 
 **跟随官方风险提示。** Xray-core 自身会对两种情况告警，脚本提前把它们暴露出来：
 
-- 用 `apple` / `icloud` 系域名做握手目标可能导致服务器 IP 被封锁，
+- 用 `apple` / `icloud` / `microsoft` 系域名做握手目标可能导致服务器 IP 被封锁
+  （`microsoft` 自 Xray v26.11 起被内核点名），
   因此内置候选列表已剔除这类域名，手动填写时也会提示；
 - 监听非 443 端口更容易被识别，选择其它端口时会提示。
 
@@ -192,15 +193,15 @@ Reality 的原理是让你的服务器在被主动探测时，表现得像是在
 - **不在 Cloudflare 等 CDN 之后**，否则容易被识别；
 - 与服务器 **地理位置相近**，延迟越低握手越自然；
 - 是个 **常有人访问** 的站点，冷门域名反而显眼；
-- 避开 `apple` / `icloud` 系（Xray 官方明确警告）。
+- 避开 `apple` / `icloud` / `microsoft` 系（Xray 内核会明确警告）。
 
 内置候选（均已实测支持 TLS1.3 + h2）：
 
 ```
-www.microsoft.com   www.amazon.com    www.nvidia.com
-www.samsung.com     www.tesla.com     www.asus.com
-dl.google.com       addons.mozilla.org
-www.lovelive-anime.jp             shopping.yahoo.co.jp
+www.amazon.com      www.nvidia.com    www.samsung.com
+www.tesla.com       www.asus.com      dl.google.com
+addons.mozilla.org  www.lovelive-anime.jp
+shopping.yahoo.co.jp
 ```
 
 ## 文件位置
@@ -238,8 +239,8 @@ reality check
   ✓ 端口监听    443/tcp 由 Xray 监听
   ✓ 本机防火墙  未发现本机防火墙拦截
   ✓ 系统时间    已与 NTP 同步
-  ✓ DNS 解析    系统解析器正常（www.microsoft.com）
-  ✗ 伪装目标    从本机无法与 www.microsoft.com:443 完成 TLS1.3 握手
+  ✓ DNS 解析    系统解析器正常（www.amazon.com）
+  ✗ 伪装目标    从本机无法与 www.amazon.com:443 完成 TLS1.3 握手
                → 伪装目标可能已失效或被墙：执行 reality change-sni 换一个
   ✓ 分享地址    203.0.113.10 指向本机
   ✓ 错误日志    没有错误记录

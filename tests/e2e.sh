@@ -64,7 +64,16 @@ printf '升级基线：%s（%s）\n' "$OLD_REF" "$(bash "$WORK/old-src.sh" versi
 
 META=/usr/local/etc/xray/reality/meta.conf
 CONF=/usr/local/etc/xray/config.json
-xtest()   { "$XRAY_DIR/xray" run -test -format json -config "$CONF" 2>&1 | grep -q 'Configuration OK'; }
+# 通过自检且没有弃用 / 目标风险警告才算合格（非 443 端口的警告是用户自选，不计）。
+# xtest --keep-target：升级路径专用——旧版默认目标是 www.microsoft.com，新版刻意
+# 不改用户已有的目标，所以只要求弃用字段已迁移，不追究目标警告
+xtest() {
+  local out pat='deprecated|as the target'
+  [[ ${1-} == --keep-target ]] && pat='deprecated'
+  out=$("$XRAY_DIR/xray" run -test -format json -config "$CONF" 2>&1)
+  [[ $out == *'Configuration OK'* ]] || return 1
+  ! grep -qE "\\[Warning\\].*(${pat})" <<<"$out"
+}
 host_of() { grep -oP '(?<=^NODE_HOST=).*' "$META"; }
 
 group 'A. 升级路径：旧版装好 → 换成新版脚本（即用户 selfupdate 之后的状态）'
@@ -74,7 +83,7 @@ link=$($NEW link --yes 2>/dev/null)
 if [[ $link == vless://*@1.2.3.4:443* ]]; then ok_ '新版读取旧配置正常，链接不变'; else bad_ "新版读取旧配置出错: $link"; fi
 if $NEW change-port 8443 --yes >/dev/null 2>&1; then ok_ '新版对旧安装执行改端口'; else bad_ '改端口失败'; fi
 eq_ '地址在格式迁移后保留' "$(host_of)" '1.2.3.4'
-if xtest; then ok_ '迁移后配置通过 Xray 校验'; else bad_ '迁移后配置校验失败'; fi
+if xtest --keep-target; then ok_ '迁移后配置通过 Xray 校验（弃用字段已迁移）'; else bad_ '迁移后配置校验失败'; fi
 $NEW change-port 443 --yes >/dev/null 2>&1
 
 group 'B. 注入样本必须被拒绝'
@@ -240,7 +249,7 @@ msg=$($NEW open-port 443 2>&1)
 if [[ $msg == *不接受参数* ]]; then ok_ 'open-port 拒绝多余参数'; else bad_ "open-port 接受了多余参数：$msg"; fi
 
 group 'H. 完整生命周期'
-for c in 'change-port 8443' 'add-user 手机' 'rekey' 'change-sni www.microsoft.com' 'del-user 手机' 'change-port 443'; do
+for c in 'change-port 8443' 'add-user 手机' 'rekey' 'change-sni www.samsung.com' 'del-user 手机' 'change-port 443'; do
   # shellcheck disable=SC2086  # $c 需要按空格拆成命令与参数
   if $NEW $c --yes >/dev/null 2>&1; then ok_ "$c"; else bad_ "$c"; fi
 done

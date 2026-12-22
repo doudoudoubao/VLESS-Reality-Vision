@@ -152,19 +152,39 @@ for v6 in 0 1; do
   MOCK_V4=1 MOCK_V6=$v6 MOCK_BINDV6ONLY=0
   render_config >"$WORK/cfg-$v6.json"   # 日志路径已由 make_lib 指到临时目录
   l=$(grep -oP '(?<="listen": ")[^"]+' "$WORK/cfg-$v6.json")
-  if XRAY_LOCATION_ASSET=$XRAY_DIR "$XRAY_DIR/xray" run -test -format json \
-       -config "$WORK/cfg-$v6.json" 2>&1 | grep -q 'Configuration OK'; then
+  out=$(XRAY_LOCATION_ASSET=$XRAY_DIR "$XRAY_DIR/xray" run -test -format json \
+          -config "$WORK/cfg-$v6.json" 2>&1)
+  if [[ $out == *'Configuration OK'* ]]; then
     ok_ "listen=\"$l\" 的配置通过 Xray 校验"
   else
     bad_ "listen=\"$l\" 的配置未通过校验"
   fi
+  # 内核对弃用字段只报警告、照样通过自检，不单独查就要等字段被删、用户装挂了才发现
+  w=$(grep -E '\[Warning\].*(deprecated|as the target)' <<<"$out" || true)
+  if [[ -z $w ]]; then ok_ "listen=\"$l\" 无弃用 / 目标风险警告"; else bad_ "Xray 警告：$w"; fi
 done
+
+# 内核的风险域名名单会变（v26.11 起 microsoft 也被点名），每周跑 CI 时逐个复核候选
+for host in "${DEST_CANDIDATES[@]}"; do
+  SNI=$host; DEST="$host:443"
+  render_config >"$WORK/cfg-dest.json"
+  out=$(XRAY_LOCATION_ASSET=$XRAY_DIR "$XRAY_DIR/xray" run -test -format json \
+          -config "$WORK/cfg-dest.json" 2>&1)
+  if [[ $out == *'Configuration OK'* && $out != *'as the target'* ]]; then
+    ok_ "候选 ${host} 不触发内核目标风险警告"
+  else
+    bad_ "候选 ${host} 被内核警告或未通过校验"
+  fi
+done
+SNI=www.nvidia.com; DEST=www.nvidia.com:443
 unset -f ip sysctl
 
 group '11. 原有核心行为未被改坏'
 yes_ 'valid_port 443'      'valid_port 443'
 no_  'valid_port 0'        'valid_port 0'
 yes_ 'valid_host 域名'     'valid_host www.apple.com'
+yes_ '风险目标 microsoft 有提示' "warn_dest_risk www.microsoft.com 2>&1 | grep -q 'microsoft'"
+no_  '普通目标无提示'          "warn_dest_risk www.nvidia.com 2>&1 | grep -q ."
 no_  'valid_host 无点'     'valid_host localhost'
 yes_ 'valid_label 中文'    'valid_label 香港节点'
 no_  'valid_label 引号'    "valid_label 'a\"b'"
