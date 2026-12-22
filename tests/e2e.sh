@@ -64,12 +64,15 @@ printf '升级基线：%s（%s）\n' "$OLD_REF" "$(bash "$WORK/old-src.sh" versi
 
 META=/usr/local/etc/xray/reality/meta.conf
 CONF=/usr/local/etc/xray/config.json
-# 通过自检且没有弃用 / 目标风险警告才算合格（非 443 端口的警告是用户自选，不计）
+# 通过自检且没有弃用 / 目标风险警告才算合格（非 443 端口的警告是用户自选，不计）。
+# xtest --keep-target：升级路径专用——旧版默认目标是 www.microsoft.com，新版刻意
+# 不改用户已有的目标，所以只要求弃用字段已迁移，不追究目标警告
 xtest() {
-  local out
+  local out pat='deprecated|as the target'
+  [[ ${1-} == --keep-target ]] && pat='deprecated'
   out=$("$XRAY_DIR/xray" run -test -format json -config "$CONF" 2>&1)
   [[ $out == *'Configuration OK'* ]] || return 1
-  ! grep -qE '\[Warning\].*(deprecated|as the target)' <<<"$out"
+  ! grep -qE "\\[Warning\\].*(${pat})" <<<"$out"
 }
 host_of() { grep -oP '(?<=^NODE_HOST=).*' "$META"; }
 
@@ -80,7 +83,7 @@ link=$($NEW link --yes 2>/dev/null)
 if [[ $link == vless://*@1.2.3.4:443* ]]; then ok_ '新版读取旧配置正常，链接不变'; else bad_ "新版读取旧配置出错: $link"; fi
 if $NEW change-port 8443 --yes >/dev/null 2>&1; then ok_ '新版对旧安装执行改端口'; else bad_ '改端口失败'; fi
 eq_ '地址在格式迁移后保留' "$(host_of)" '1.2.3.4'
-if xtest; then ok_ '迁移后配置通过 Xray 校验'; else bad_ '迁移后配置校验失败'; fi
+if xtest --keep-target; then ok_ '迁移后配置通过 Xray 校验（弃用字段已迁移）'; else bad_ '迁移后配置校验失败'; fi
 $NEW change-port 443 --yes >/dev/null 2>&1
 
 group 'B. 注入样本必须被拒绝'
