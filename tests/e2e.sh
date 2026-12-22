@@ -64,7 +64,13 @@ printf '升级基线：%s（%s）\n' "$OLD_REF" "$(bash "$WORK/old-src.sh" versi
 
 META=/usr/local/etc/xray/reality/meta.conf
 CONF=/usr/local/etc/xray/config.json
-xtest()   { "$XRAY_DIR/xray" run -test -format json -config "$CONF" 2>&1 | grep -q 'Configuration OK'; }
+# 通过自检且没有弃用 / 目标风险警告才算合格（非 443 端口的警告是用户自选，不计）
+xtest() {
+  local out
+  out=$("$XRAY_DIR/xray" run -test -format json -config "$CONF" 2>&1)
+  [[ $out == *'Configuration OK'* ]] || return 1
+  ! grep -qE '\[Warning\].*(deprecated|as the target)' <<<"$out"
+}
 host_of() { grep -oP '(?<=^NODE_HOST=).*' "$META"; }
 
 group 'A. 升级路径：旧版装好 → 换成新版脚本（即用户 selfupdate 之后的状态）'
@@ -240,7 +246,7 @@ msg=$($NEW open-port 443 2>&1)
 if [[ $msg == *不接受参数* ]]; then ok_ 'open-port 拒绝多余参数'; else bad_ "open-port 接受了多余参数：$msg"; fi
 
 group 'H. 完整生命周期'
-for c in 'change-port 8443' 'add-user 手机' 'rekey' 'change-sni www.microsoft.com' 'del-user 手机' 'change-port 443'; do
+for c in 'change-port 8443' 'add-user 手机' 'rekey' 'change-sni www.samsung.com' 'del-user 手机' 'change-port 443'; do
   # shellcheck disable=SC2086  # $c 需要按空格拆成命令与参数
   if $NEW $c --yes >/dev/null 2>&1; then ok_ "$c"; else bad_ "$c"; fi
 done

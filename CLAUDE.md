@@ -69,8 +69,10 @@ Hash32: zzz
 `apply_config()` 调用 `ensure_log_dir()` 正是为此。
 
 **5. Xray 内核自己会给两条风险警告，已内建提示。**
-- `Choosing apple, icloud, etc. as the target may get your IP blocked by the GFW`
-  —— 实测只有域名含 `apple`/`icloud` 会触发，候选列表已剔除，手填也会提示
+- `Choosing "<域名>" as the target will increase the likelihood of your server's IP being blocked by the GFW`
+  —— 早期实测只有 `apple`/`icloud` 触发；**v26.11 起 `www.microsoft.com` 也会触发**，
+  它原本是默认目标，v1.3.2 已从候选移除并加进 `warn_dest_risk`。名单会变，
+  `tests/unit.sh` 每次都把全部候选交给真实内核复核，CI 每周跑一遍
 - `Listening on non-443 ports may get your IP blocked by the GFW`
   —— 选非 443 端口时提示（只提示一次，别重复调用 `warn_port_risk`）
 
@@ -132,6 +134,12 @@ v1.2.x 的 `firewall_allow` 因此在这类系统上从来没放行过端口，�
 所以 `((idx++))`（idx 为 0 时退出码为 1）这种写法平时"能用"，一旦换个调用方式就会中途退出。
 v1.2.x 的 `reality info` 列用户、`pad_to` 补空格都是这么写的，已改成 `x=$((x + 1))`。
 `unit.sh` 第 17 组在 `set -e` 下直接调用它们，防止再写回去。
+
+**16. 弃用字段只报警告，`run -test` 照样 `Configuration OK`。**
+v26.11 起 `freedom` 出站的 `settings.domainStrategy` 被标记弃用（内核暂时自动迁移），
+v1.3.2 已改为 `streamSettings.sockopt.domainStrategy`。这类问题自检不会失败，
+所以 `unit.sh` 第 10 组与 `e2e.sh` 的 `xtest` 都把含 `deprecated` / `as the target`
+的 `[Warning]` 视为失败——上游一改名，每周 CI 先变红，不必等字段真被删掉。
 
 ## 如何测试
 
